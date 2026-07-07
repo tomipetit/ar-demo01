@@ -1,0 +1,167 @@
+"""2人対戦ペイントバトルゲーム エントリポイント。
+
+カメラの前で手を動かして画面を塗り合い、制限時間終了時に
+塗った面積が広いプレイヤーが勝利する。
+"""
+
+import argparse
+import sys
+import time
+from enum import Enum, auto
+
+import cv2
+import pygame
+
+from game import config
+from game.paint_canvas import PaintCanvas
+from game.player_tracker import PlayerTracker
+from game.ui import UI
+
+
+class GameState(Enum):
+    WAITING = auto()
+    COUNTDOWN = auto()
+    PLAYING = auto()
+    RESULT = auto()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="2-player camera paint battle")
+    parser.add_argument("--camera", type=int, default=config.CAMERA_INDEX, help="camera device index")
+    parser.add_argument("--duration", type=int, default=config.GAME_DURATION, choices=[30, 60, 90], help="game duration in seconds")
+    parser.add_argument("--model", type=str, default=config.MODEL_PATH, help="YOLO pose model path")
+    parser.add_argument("--fullscreen", action="store_true", help="run in fullscreen mode")
+    return parser.parse_args()
+
+
+def open_camera(index):
+    cap = cv2.VideoCapture(index)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
+    cap.set(cv2.CAP_PROP_FPS, config.CAMERA_FPS)
+    if not cap.isOpened():
+        raise RuntimeError(f"カメラ (index={index}) を開けませんでした")
+    return cap
+
+
+def main():
+    args = parse_args()
+
+    pygame.init()
+    if args.fullscreen:
+        screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+    else:
+        screen = pygame.display.set_mode((config.WINDOW_WIDTH, config.WINDOW_HEIGHT))
+    pygame.display.set_caption("Paint Battle")
+    clock = pygame.time.Clock()
+    ui = UI(screen)
+
+    cap = open_camera(args.camera)
+    tracker = PlayerTracker(args.model)
+    canvas = None  # 最初のフレーム取得後に実解像度で生成
+
+    state = GameState.WAITING
+    state_since = time.time()
+    p1_ratio = p2_ratio = 0.0
+
+    def change_state(new_state):
+        nonlocal state, state_since
+        state = new_state
+        state_since = time.time()
+
+    running = True
+    while running:
+        # --- 入力処理 ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_ESCAPE, pygame.K_q):
+                    running = False
+                elif event.key == pygame.K_r and state == GameState.RESULT:
+                    canvas.reset()
+                    tracker.reset()
+                    p1_ratio = p2_ratio = 0.0
+                    change_state(GameState.WAITING)
+
+        # --- カメラ取得 (鏡像化して自然な操作感にする) ---
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        frame = cv2.flip(frame, 1)
+        frame_h, frame_w = frame.shape[:2]
+        if canvas is None:
+            canvas = PaintCanvas(frame_w, frame_h)
+
+        # --- 推論・トラッキング (鏡像フレームに対して行うため座標も鏡像) ---
+        # 推論はバックグラウンドスレッドで非同期に実行されるため、ここでは
+        # 最新フレームを渡し、直近の検出結果を即座に取得するだけ(ノンブロッキング)。
+        tracker.submit_frame(frame)
+        detections = tracker.get_latest_detections()
+        elapsed = time.time() - state_since
+
+        # --- 状態ごとの更新 ---
+        if state == GameState.WAITING:
+            if tracker.try_register(detections):
+                change_state(GameState.COUNTDOWN)
+
+        elif state == GameState.COUNTDOWN:
+            tracker.update(detections, frame_w)
+            if elapsed >= config.COUNTDOWN_SECONDS + 0.8:  # "GO!" 表示分を含む
+                change_state(GameState.PLAYING)
+
+        elif state == GameState.PLAYING:
+            tracker.update(detections, frame_w)
+            for player in tracker.players.values():
+                for wx, wy in player.wrists:
+                    canvas.stamp(wx, wy, player.player_id)
+            p1_ratio, p2_ratio = canvas.coverage()
+            if elapsed >= args.duration:
+                p1_ratio, p2_ratio = canvas.coverage()
+                change_state(GameState.RESULT)
+
+        elif state == GameState.RESULT:
+            tracker.update(detections, frame_w)
+
+        # --- 映像合成 ---
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        if state in (GameState.PLAYING, GameState.RESULT) and canvas is not None:
+            rgb = canvas.compose(rgb)
+
+        # ブラシ位置マーカー
+        if state in (GameState.COUNTDOWN, GameState.PLAYING):
+            for player in tracker.players.values():
+                color = config.PLAYER_COLORS[player.player_id]
+                for wx, wy in player.wrists:
+                    cv2.circle(rgb, (int(wx), int(wy)), config.BRUSH_RADIUS, color, 4)
+
+        # --- pygameへ転送・スケーリング ---
+        surface = pygame.image.frombuffer(rgb.tobytes(), (frame_w, frame_h), "RGB")
+        if surface.get_size() != screen.get_size():
+            surface = pygame.transform.scale(surface, screen.get_size())
+        screen.blit(surface, (0, 0))
+
+        # --- UI描画 ---
+        if state == GameState.WAITING:
+            ui.draw_waiting(len(detections))
+        elif state == GameState.COUNTDOWN:
+            ui.draw_countdown(config.COUNTDOWN_SECONDS - elapsed)
+        elif state == GameState.PLAYING:
+            ui.draw_hud(args.duration - elapsed, p1_ratio, p2_ratio)
+        elif state == GameState.RESULT:
+            ui.draw_result(p1_ratio, p2_ratio)
+
+        pygame.display.flip()
+        clock.tick(config.TARGET_FPS)
+
+    tracker.close()
+    cap.release()
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        sys.exit(1)

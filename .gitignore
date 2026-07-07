@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environment
+venv/
+.venv/
+
+# Model weights
+*.pt
+*.pth
+*.onnx
+
+# OS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

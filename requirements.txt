@@ -1,0 +1,8 @@
+cyndilib
+opencv-python
+numpy<2  # torch 2.2 (ultralytics依存) がNumPy 2.xと非互換のため
+scipy
+Pillow
+ultralytics
+lap>=0.5.12  # ultralyticsのトラッキング(model.track)に必要
+pygame
