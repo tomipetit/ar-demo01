@@ -23,7 +23,10 @@ RIGHT_WRIST = 10
 # --- プレイヤー設定 (色はRGB) ---
 P1_COLOR = (40, 110, 255)    # 青
 P2_COLOR = (255, 140, 0)     # オレンジ
-PLAYER_COLORS = {1: P1_COLOR, 2: P2_COLOR}
+P3_COLOR = (40, 210, 120)    # 緑
+PLAYER_COLORS = {1: P1_COLOR, 2: P2_COLOR, 3: P3_COLOR}
+DEFAULT_PLAYER_COUNT = 2
+SUPPORTED_PLAYER_COUNTS = (2, 3)
 
 # --- 描画設定 ---
 BRUSH_RADIUS = 50            # 円形ブラシ半径 (px)
@@ -31,4 +34,5 @@ PAINT_ALPHA = 0.55           # ペイントオーバーレイの不透明度
 
 # --- ゲーム設定 ---
 GAME_DURATION = 30           # 制限時間 (秒)。30 / 60 / 90 に変更可能
+REGISTRATION_CONFIRM_SECONDS = 5  # 人物特定後、指定人数が映り続けているか確認する秒数
 COUNTDOWN_SECONDS = 3        # 開始前カウントダウン

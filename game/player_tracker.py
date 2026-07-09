@@ -13,7 +13,7 @@ class Player:
     """1人のプレイヤーの状態（Track ID・最終位置・手首座標）を保持する。"""
 
     def __init__(self, player_id, track_id, position):
-        self.player_id = player_id          # 1 or 2
+        self.player_id = player_id
         self.track_id = track_id
         self.last_pos = position            # 人物中心 (x, y)
         self.last_seen = time.time()
@@ -27,15 +27,16 @@ class Player:
 
 
 class PlayerTracker:
-    """YOLO Pose追跡結果をPlayer1/Player2に対応付ける。
+    """YOLO Pose追跡結果をPlayerに対応付ける。
 
-    - 初期登録: 左側の人物 → Player1、右側 → Player2
+    - 初期登録: 左から順にPlayer番号を割当て
     - IDロスト時: 未知のTrack IDを最終位置が最も近いプレイヤーへ再割当て
-    - フォールバック: 画面左半分 → Player1、右半分 → Player2
+    - フォールバック: 画面をプレイヤー数で分割してPlayerへ割当て
     """
 
-    def __init__(self, model_path=config.MODEL_PATH):
+    def __init__(self, model_path=config.MODEL_PATH, player_count=config.DEFAULT_PLAYER_COUNT):
         self.model = YOLO(model_path)
+        self.player_count = player_count
         self.players = {}  # player_id -> Player
         # 利用可能ならGPU(MPS)へ推論を逃がし、描画側のCPUコアを圧迫しない
         self.device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -53,7 +54,7 @@ class PlayerTracker:
 
     @property
     def registered(self):
-        return len(self.players) == 2
+        return len(self.players) == self.player_count
 
     def reset(self):
         self.players = {}
@@ -120,21 +121,31 @@ class PlayerTracker:
         return detections
 
     def try_register(self, detections):
-        """2人以上検出されたら左右位置でプレイヤーを登録する。成功時True。"""
-        if len(detections) < 2:
+        """必要人数以上検出されたら左右位置でプレイヤーを登録する。成功時True。"""
+        if len(detections) < self.player_count:
             return False
         ordered = sorted(detections, key=lambda d: d["center"][0])
-        left, right = ordered[0], ordered[-1]
+        selected = self._select_registration_targets(ordered)
         self.players = {
-            1: Player(1, left["track_id"], left["center"]),
-            2: Player(2, right["track_id"], right["center"]),
+            player_id: Player(player_id, det["track_id"], det["center"])
+            for player_id, det in enumerate(selected, start=1)
         }
         return True
 
+    def _select_registration_targets(self, ordered_detections):
+        """検出人数が多い場合も、左端から右端まで均等な候補を使う。"""
+        if self.player_count == 1:
+            return [ordered_detections[0]]
+        last_index = len(ordered_detections) - 1
+        return [
+            ordered_detections[round(i * last_index / (self.player_count - 1))]
+            for i in range(self.player_count)
+        ]
+
     def update(self, detections, frame_width):
-        """検出結果を登録済みプレイヤーへ対応付ける。"""
+        """検出結果を登録済みプレイヤーへ対応付け、更新できたplayer_id集合を返す。"""
         if not self.registered:
-            return
+            return set()
 
         for player in self.players.values():
             player.wrists = []
@@ -168,11 +179,15 @@ class PlayerTracker:
             dist = (
                 (nearest.last_pos[0] - cx) ** 2 + (nearest.last_pos[1] - cy) ** 2
             ) ** 0.5
-            if dist > frame_width / 2:
-                side_id = 1 if cx < frame_width / 2 else 2
+            if dist > frame_width / self.player_count:
+                side_width = frame_width / self.player_count
+                side_id = int(cx / side_width) + 1
+                side_id = max(1, min(self.player_count, side_id))
                 if side_id not in updated:
                     nearest = self.players[side_id]
                 else:
                     continue
             nearest.update(det["track_id"], det["center"], det["wrists"])
             updated.add(nearest.player_id)
+
+        return updated

@@ -20,9 +20,11 @@ JP_FONT_CANDIDATES = [
 ]
 
 TEXT = {
-    "waiting_title": {"jp": "2人がカメラの前に立ってください", "en": "Two players, stand in front of the camera"},
-    "waiting_sub": {"jp": "左側 → Player1（青）  右側 → Player2（オレンジ）", "en": "Left -> Player1 (Blue)   Right -> Player2 (Orange)"},
+    "waiting_title": {"jp": "{n}人がカメラの前に立ってください", "en": "{n} players, stand in front of the camera"},
+    "waiting_sub": {"jp": "左から順に {players}", "en": "From left: {players}"},
     "detected": {"jp": "検出中: {n}人", "en": "Detected: {n}"},
+    "confirm_title": {"jp": "ターゲット確認中", "en": "Confirming targets"},
+    "confirm_sub": {"jp": "そのまま {s} 秒映ってください", "en": "Stay visible for {s}s"},
     "go": {"jp": "スタート!", "en": "GO!"},
     "time": {"jp": "残り {s} 秒", "en": "TIME {s}s"},
     "winner": {"jp": "WINNER", "en": "WINNER"},
@@ -65,14 +67,24 @@ class UI:
         self._blit_center(font.render(text, True, color), cx, cy)
 
     # ---------- 待機画面 ----------
-    def draw_waiting(self, num_detected):
+    def draw_waiting(self, num_detected, player_count):
         w, h = self.screen.get_size()
         dim = pygame.Surface((w, h), pygame.SRCALPHA)
         dim.fill((0, 0, 0, 120))
         self.screen.blit(dim, (0, 0))
-        self._text_with_shadow(self.font_medium, self.t("waiting_title"), (255, 255, 255), w // 2, h // 2 - 60)
-        self._text_with_shadow(self.font_small, self.t("waiting_sub"), (220, 220, 220), w // 2, h // 2 + 10)
+        self._text_with_shadow(self.font_medium, self.t("waiting_title", n=player_count), (255, 255, 255), w // 2, h // 2 - 60)
+        players = " / ".join(f"Player{i}" for i in range(1, player_count + 1))
+        self._text_with_shadow(self.font_small, self.t("waiting_sub", players=players), (220, 220, 220), w // 2, h // 2 + 10)
         self._text_with_shadow(self.font_small, self.t("detected", n=num_detected), (220, 220, 220), w // 2, h // 2 + 60)
+
+    def draw_registration_confirm(self, remaining):
+        w, h = self.screen.get_size()
+        dim = pygame.Surface((w, h), pygame.SRCALPHA)
+        dim.fill((0, 0, 0, 80))
+        self.screen.blit(dim, (0, 0))
+        seconds = max(0, int(math.ceil(remaining)))
+        self._text_with_shadow(self.font_medium, self.t("confirm_title"), (255, 255, 255), w // 2, 72)
+        self._text_with_shadow(self.font_small, self.t("confirm_sub", s=seconds), (255, 255, 120), w // 2, 128)
 
     # ---------- カウントダウン ----------
     def draw_countdown(self, remaining):
@@ -84,45 +96,47 @@ class UI:
         self._text_with_shadow(self.font_huge, text, (255, 255, 90), w // 2, h // 2)
 
     # ---------- プレイ中HUD ----------
-    def draw_hud(self, remaining_sec, p1_ratio, p2_ratio):
+    def draw_hud(self, remaining_sec, coverages):
         w, _ = self.screen.get_size()
+        player_count = len(coverages)
 
         # 残り時間 (中央上部)
+        time_y = 92 if player_count == 3 else 40
         color = (255, 80, 80) if remaining_sec <= 5 else (255, 255, 255)
-        self._text_with_shadow(self.font_medium, self.t("time", s=int(math.ceil(remaining_sec))), color, w // 2, 40)
+        self._text_with_shadow(self.font_medium, self.t("time", s=int(math.ceil(remaining_sec))), color, w // 2, time_y)
 
         # 各プレイヤーの塗り割合
-        p1_text = f"P1 {p1_ratio * 100:.1f}%"
-        p2_text = f"P2 {p2_ratio * 100:.1f}%"
-        self._text_with_shadow(self.font_medium, p1_text, config.P1_COLOR, 160, 40)
-        self._text_with_shadow(self.font_medium, p2_text, config.P2_COLOR, w - 160, 40)
+        if player_count == 2:
+            positions = {1: 160, 2: w - 160}
+        else:
+            positions = {1: 150, 2: w // 2, 3: w - 150}
+        for player_id, ratio in coverages.items():
+            text = f"P{player_id} {ratio * 100:.1f}%"
+            self._text_with_shadow(self.font_medium, text, config.PLAYER_COLORS[player_id], positions[player_id], 40)
 
         # 塗り合い状況バー
-        bar_w, bar_h, y = w // 2, 18, 84
+        bar_w, bar_h, y = w // 2, 18, 136 if player_count == 3 else 84
         x0 = (w - bar_w) // 2
-        painted = p1_ratio + p2_ratio
+        painted = sum(coverages.values())
         pygame.draw.rect(self.screen, (60, 60, 60), (x0, y, bar_w, bar_h), border_radius=6)
         if painted > 0:
-            p1_w = int(bar_w * p1_ratio)
-            p2_w = int(bar_w * p2_ratio)
-            if p1_w > 0:
-                pygame.draw.rect(self.screen, config.P1_COLOR, (x0, y, p1_w, bar_h), border_radius=6)
-            if p2_w > 0:
-                pygame.draw.rect(self.screen, config.P2_COLOR, (x0 + bar_w - p2_w, y, p2_w, bar_h), border_radius=6)
+            x = x0
+            for player_id, ratio in coverages.items():
+                segment_w = int(bar_w * ratio)
+                if segment_w > 0:
+                    pygame.draw.rect(self.screen, config.PLAYER_COLORS[player_id], (x, y, segment_w, bar_h), border_radius=6)
+                    x += segment_w
 
     # ---------- 結果画面 ----------
-    def draw_result(self, p1_ratio, p2_ratio):
+    def draw_result(self, coverages):
         w, h = self.screen.get_size()
         dim = pygame.Surface((w, h), pygame.SRCALPHA)
         dim.fill((0, 0, 0, 150))
         self.screen.blit(dim, (0, 0))
 
-        if p1_ratio > p2_ratio:
-            winner = 1
-        elif p2_ratio > p1_ratio:
-            winner = 2
-        else:
-            winner = 0
+        max_ratio = max(coverages.values())
+        winners = [player_id for player_id, ratio in coverages.items() if ratio == max_ratio]
+        winner = winners[0] if len(winners) == 1 else 0
 
         # 勝利演出: パルスする勝者テキストと勝者色の枠
         pulse = 1.0 + 0.06 * math.sin(time.time() * 6.0)
@@ -137,6 +151,8 @@ class UI:
         else:
             self._text_with_shadow(self.font_huge, self.t("draw"), (255, 255, 255), w // 2, h // 2 - 40)
 
-        vs_text = f"{p1_ratio * 100:.1f}%   vs   {p2_ratio * 100:.1f}%"
+        vs_text = "   vs   ".join(
+            f"P{player_id} {ratio * 100:.1f}%" for player_id, ratio in coverages.items()
+        )
         self._text_with_shadow(self.font_medium, vs_text, (255, 255, 255), w // 2, h // 2 + 160)
         self._text_with_shadow(self.font_small, self.t("restart"), (220, 220, 220), w // 2, h - 50)

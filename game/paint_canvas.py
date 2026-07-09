@@ -7,11 +7,12 @@ from . import config
 
 
 class PaintCanvas:
-    """カメラ解像度の塗装マップ (0=未塗装, 1=Player1, 2=Player2) を管理する。"""
+    """カメラ解像度の塗装マップ (0=未塗装, 1以降=Player) を管理する。"""
 
-    def __init__(self, width, height, brush_radius=config.BRUSH_RADIUS):
+    def __init__(self, width, height, player_count=config.DEFAULT_PLAYER_COUNT, brush_radius=config.BRUSH_RADIUS):
         self.width = width
         self.height = height
+        self.player_count = player_count
         self.paint_map = np.zeros((height, width), dtype=np.uint8)
 
         # 円形ブラシのブールマスクを事前計算
@@ -21,9 +22,9 @@ class PaintCanvas:
         self._disk = (xx * xx + yy * yy) <= r * r
 
         # 塗装マップ -> RGB色のルックアップテーブル
-        self._lut = np.zeros((3, 3), dtype=np.uint8)
-        self._lut[1] = config.P1_COLOR
-        self._lut[2] = config.P2_COLOR
+        self._lut = np.zeros((player_count + 1, 3), dtype=np.uint8)
+        for player_id in range(1, player_count + 1):
+            self._lut[player_id] = config.PLAYER_COLORS[player_id]
 
     def reset(self):
         self.paint_map[:] = 0
@@ -42,10 +43,13 @@ class PaintCanvas:
         region[self._disk[my0:my1, mx0:mx1]] = value
 
     def coverage(self):
-        """(Player1割合, Player2割合) を0.0〜1.0で返す。"""
-        counts = np.bincount(self.paint_map.ravel(), minlength=3)
+        """各Playerの塗り割合を {player_id: 0.0〜1.0} で返す。"""
+        counts = np.bincount(self.paint_map.ravel(), minlength=self.player_count + 1)
         total = float(self.paint_map.size)
-        return counts[1] / total, counts[2] / total
+        return {
+            player_id: counts[player_id] / total
+            for player_id in range(1, self.player_count + 1)
+        }
 
     def compose(self, frame_rgb):
         """カメラ映像(RGB)にペイントを半透明合成した画像を返す。"""

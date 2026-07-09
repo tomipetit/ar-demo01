@@ -1,4 +1,4 @@
-"""2人対戦ペイントバトルゲーム エントリポイント。
+"""複数人対戦ペイントバトルゲーム エントリポイント。
 
 カメラの前で手を動かして画面を塗り合い、制限時間終了時に
 塗った面積が広いプレイヤーが勝利する。
@@ -20,15 +20,17 @@ from game.ui import UI
 
 class GameState(Enum):
     WAITING = auto()
+    CONFIRMING = auto()
     COUNTDOWN = auto()
     PLAYING = auto()
     RESULT = auto()
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="2-player camera paint battle")
+    parser = argparse.ArgumentParser(description="camera paint battle")
     parser.add_argument("--camera", type=int, default=config.CAMERA_INDEX, help="camera device index")
     parser.add_argument("--duration", type=int, default=config.GAME_DURATION, choices=[30, 60, 90], help="game duration in seconds")
+    parser.add_argument("--players", type=int, default=config.DEFAULT_PLAYER_COUNT, choices=config.SUPPORTED_PLAYER_COUNTS, help="number of players")
     parser.add_argument("--model", type=str, default=config.MODEL_PATH, help="YOLO pose model path")
     parser.add_argument("--fullscreen", action="store_true", help="run in fullscreen mode")
     return parser.parse_args()
@@ -57,12 +59,12 @@ def main():
     ui = UI(screen)
 
     cap = open_camera(args.camera)
-    tracker = PlayerTracker(args.model)
+    tracker = PlayerTracker(args.model, args.players)
     canvas = None  # 最初のフレーム取得後に実解像度で生成
 
     state = GameState.WAITING
     state_since = time.time()
-    p1_ratio = p2_ratio = 0.0
+    coverages = {player_id: 0.0 for player_id in range(1, args.players + 1)}
 
     def change_state(new_state):
         nonlocal state, state_since
@@ -81,7 +83,7 @@ def main():
                 elif event.key == pygame.K_r and state == GameState.RESULT:
                     canvas.reset()
                     tracker.reset()
-                    p1_ratio = p2_ratio = 0.0
+                    coverages = {player_id: 0.0 for player_id in range(1, args.players + 1)}
                     change_state(GameState.WAITING)
 
         # --- カメラ取得 (鏡像化して自然な操作感にする) ---
@@ -91,7 +93,7 @@ def main():
         frame = cv2.flip(frame, 1)
         frame_h, frame_w = frame.shape[:2]
         if canvas is None:
-            canvas = PaintCanvas(frame_w, frame_h)
+            canvas = PaintCanvas(frame_w, frame_h, args.players)
 
         # --- 推論・トラッキング (鏡像フレームに対して行うため座標も鏡像) ---
         # 推論はバックグラウンドスレッドで非同期に実行されるため、ここでは
@@ -103,7 +105,18 @@ def main():
         # --- 状態ごとの更新 ---
         if state == GameState.WAITING:
             if tracker.try_register(detections):
+                change_state(GameState.CONFIRMING)
+                elapsed = 0.0
+
+        elif state == GameState.CONFIRMING:
+            visible_player_ids = tracker.update(detections, frame_w)
+            if len(visible_player_ids) < args.players:
+                tracker.reset()
+                change_state(GameState.WAITING)
+                elapsed = 0.0
+            elif elapsed >= config.REGISTRATION_CONFIRM_SECONDS:
                 change_state(GameState.COUNTDOWN)
+                elapsed = 0.0
 
         elif state == GameState.COUNTDOWN:
             tracker.update(detections, frame_w)
@@ -115,9 +128,9 @@ def main():
             for player in tracker.players.values():
                 for wx, wy in player.wrists:
                     canvas.stamp(wx, wy, player.player_id)
-            p1_ratio, p2_ratio = canvas.coverage()
+            coverages = canvas.coverage()
             if elapsed >= args.duration:
-                p1_ratio, p2_ratio = canvas.coverage()
+                coverages = canvas.coverage()
                 change_state(GameState.RESULT)
 
         elif state == GameState.RESULT:
@@ -129,6 +142,27 @@ def main():
             rgb = canvas.compose(rgb)
 
         # ブラシ位置マーカー
+        if state == GameState.CONFIRMING:
+            for player in tracker.players.values():
+                color = config.PLAYER_COLORS[player.player_id]
+                cx, cy = int(player.last_pos[0]), int(player.last_pos[1])
+                radius = max(60, int(frame_w * 0.055))
+                cv2.circle(rgb, (cx, cy), radius, color, 5)
+                cv2.line(rgb, (cx - radius - 18, cy), (cx - radius + 18, cy), color, 4)
+                cv2.line(rgb, (cx + radius - 18, cy), (cx + radius + 18, cy), color, 4)
+                cv2.line(rgb, (cx, cy - radius - 18), (cx, cy - radius + 18), color, 4)
+                cv2.line(rgb, (cx, cy + radius - 18), (cx, cy + radius + 18), color, 4)
+                cv2.putText(
+                    rgb,
+                    f"P{player.player_id}",
+                    (cx - 28, cy - radius - 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1.2,
+                    color,
+                    3,
+                    cv2.LINE_AA,
+                )
+
         if state in (GameState.COUNTDOWN, GameState.PLAYING):
             for player in tracker.players.values():
                 color = config.PLAYER_COLORS[player.player_id]
@@ -143,13 +177,16 @@ def main():
 
         # --- UI描画 ---
         if state == GameState.WAITING:
-            ui.draw_waiting(len(detections))
+            ui.draw_waiting(len(detections), args.players)
+        elif state == GameState.CONFIRMING:
+            remaining = config.REGISTRATION_CONFIRM_SECONDS - elapsed
+            ui.draw_registration_confirm(remaining)
         elif state == GameState.COUNTDOWN:
             ui.draw_countdown(config.COUNTDOWN_SECONDS - elapsed)
         elif state == GameState.PLAYING:
-            ui.draw_hud(args.duration - elapsed, p1_ratio, p2_ratio)
+            ui.draw_hud(args.duration - elapsed, coverages)
         elif state == GameState.RESULT:
-            ui.draw_result(p1_ratio, p2_ratio)
+            ui.draw_result(coverages)
 
         pygame.display.flip()
         clock.tick(config.TARGET_FPS)
