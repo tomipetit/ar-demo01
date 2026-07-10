@@ -36,3 +36,4 @@ PAINT_ALPHA = 0.55           # ペイントオーバーレイの不透明度
 GAME_DURATION = 30           # 制限時間 (秒)。30 / 60 / 90 に変更可能
 REGISTRATION_CONFIRM_SECONDS = 5  # 人物特定後、指定人数が映り続けているか確認する秒数
 COUNTDOWN_SECONDS = 3        # 開始前カウントダウン
+HIDE_COVERAGE_LAST_SECONDS = 10   # 残りこの秒数以内は上部の割合表示を隠す (終盤の緊張感を演出)
