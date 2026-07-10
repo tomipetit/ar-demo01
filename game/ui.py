@@ -105,14 +105,15 @@ class UI:
         color = (255, 80, 80) if remaining_sec <= 5 else (255, 255, 255)
         self._text_with_shadow(self.font_medium, self.t("time", s=int(math.ceil(remaining_sec))), color, w // 2, time_y)
 
-        # 各プレイヤーの塗り割合
-        if player_count == 2:
-            positions = {1: 160, 2: w - 160}
-        else:
-            positions = {1: 150, 2: w // 2, 3: w - 150}
-        for player_id, ratio in coverages.items():
-            text = f"P{player_id} {ratio * 100:.1f}%"
-            self._text_with_shadow(self.font_medium, text, config.PLAYER_COLORS[player_id], positions[player_id], 40)
+        # 各プレイヤーの塗り割合 (残り10秒以内は勝敗をわからなくするため非表示)
+        if remaining_sec > config.HIDE_COVERAGE_LAST_SECONDS:
+            if player_count == 2:
+                positions = {1: 160, 2: w - 160}
+            else:
+                positions = {1: 150, 2: w // 2, 3: w - 150}
+            for player_id, ratio in coverages.items():
+                text = f"P{player_id} {ratio * 100:.1f}%"
+                self._text_with_shadow(self.font_medium, text, config.PLAYER_COLORS[player_id], positions[player_id], 40)
 
         # 塗り合い状況バー
         bar_w, bar_h, y = w // 2, 18, 136 if player_count == 3 else 84
