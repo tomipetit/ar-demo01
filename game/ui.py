@@ -31,6 +31,11 @@ TEXT = {
     "draw": {"jp": "引き分け!", "en": "DRAW!"},
     "player": {"jp": "Player{n}", "en": "Player{n}"},
     "restart": {"jp": "R: もう一度  /  ESC: 終了", "en": "R: Restart  /  ESC: Quit"},
+    "camera_scan": {"jp": "カメラを検索中...", "en": "Scanning cameras..."},
+    "camera_title": {"jp": "カメラを選択してください", "en": "Select a camera"},
+    "camera_label": {"jp": "Camera {index}   ({pos}/{total})", "en": "Camera {index}   ({pos}/{total})"},
+    "camera_help": {"jp": "←→: 切替   Enter: 決定   ESC: 終了", "en": "<- ->: Switch   Enter: OK   ESC: Quit"},
+    "camera_no_signal": {"jp": "映像を取得できません", "en": "No signal"},
 }
 
 
@@ -65,6 +70,47 @@ class UI:
         shadow = font.render(text, True, (0, 0, 0))
         self._blit_center(shadow, cx + 3, cy + 3)
         self._blit_center(font.render(text, True, color), cx, cy)
+
+    # ---------- カメラ選択画面 ----------
+    def draw_message(self, text):
+        """画面中央にメッセージのみを表示する (カメラ検索中など)。"""
+        w, h = self.screen.get_size()
+        self.screen.fill((16, 16, 20))
+        self._text_with_shadow(self.font_medium, text, (255, 255, 255), w // 2, h // 2)
+
+    def draw_camera_select(self, preview, camera_index, position, total):
+        """カメラ選択画面。preview はライブ映像のSurface (取得失敗時はNone)。"""
+        w, h = self.screen.get_size()
+        self.screen.fill((16, 16, 20))
+
+        self._text_with_shadow(self.font_medium, self.t("camera_title"), (255, 255, 255), w // 2, 70)
+
+        # プレビュー枠 (アスペクト比を保って収める)
+        box_w, box_h = int(w * 0.62), int(h * 0.52)
+        box_x, box_y = (w - box_w) // 2, 140
+        if preview is not None:
+            src_w, src_h = preview.get_size()
+            scale = min(box_w / src_w, box_h / src_h)
+            size = (max(1, int(src_w * scale)), max(1, int(src_h * scale)))
+            scaled = pygame.transform.smoothscale(preview, size)
+            self.screen.blit(scaled, scaled.get_rect(center=(box_x + box_w // 2, box_y + box_h // 2)))
+        else:
+            self._text_with_shadow(
+                self.font_small, self.t("camera_no_signal"), (200, 200, 200), w // 2, box_y + box_h // 2
+            )
+        pygame.draw.rect(self.screen, (90, 90, 100), (box_x, box_y, box_w, box_h), width=3, border_radius=8)
+
+        # カメラ名と切替の矢印
+        label_y = box_y + box_h + 60
+        label = self.t("camera_label", index=camera_index, pos=position, total=total)
+        self._text_with_shadow(self.font_medium, label, (255, 255, 120), w // 2, label_y)
+        if total > 1:
+            arrow_color = (220, 220, 220)
+            arrow_x = w // 2 - self.font_medium.size(label)[0] // 2 - 60
+            self._text_with_shadow(self.font_medium, "<", arrow_color, arrow_x, label_y)
+            self._text_with_shadow(self.font_medium, ">", arrow_color, w - arrow_x, label_y)
+
+        self._text_with_shadow(self.font_small, self.t("camera_help"), (200, 200, 200), w // 2, h - 50)
 
     # ---------- 待機画面 ----------
     def draw_waiting(self, num_detected, player_count):

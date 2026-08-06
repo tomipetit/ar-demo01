@@ -12,7 +12,7 @@ from enum import Enum, auto
 import cv2
 import pygame
 
-from game import config
+from game import camera, config
 from game.paint_canvas import PaintCanvas
 from game.player_tracker import PlayerTracker
 from game.ui import UI
@@ -28,7 +28,12 @@ class GameState(Enum):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="camera paint battle")
-    parser.add_argument("--camera", type=int, default=config.CAMERA_INDEX, help="camera device index")
+    parser.add_argument(
+        "--camera",
+        type=int,
+        default=None,
+        help="camera device index (skips the camera selection screen)",
+    )
     parser.add_argument("--duration", type=int, default=config.GAME_DURATION, choices=[30, 60, 90], help="game duration in seconds")
     parser.add_argument("--players", type=int, default=config.DEFAULT_PLAYER_COUNT, choices=config.SUPPORTED_PLAYER_COUNTS, help="number of players")
     parser.add_argument("--model", type=str, default=config.MODEL_PATH, help="YOLO pose model path")
@@ -36,13 +41,24 @@ def parse_args():
     return parser.parse_args()
 
 
-def open_camera(index):
-    cap = cv2.VideoCapture(index)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-    cap.set(cv2.CAP_PROP_FPS, config.CAMERA_FPS)
-    if not cap.isOpened():
-        raise RuntimeError(f"カメラ (index={index}) を開けませんでした")
+def setup_camera(screen, ui, clock, camera_index):
+    """使用するカメラを決定して開く。中断された場合は None を返す。
+
+    --camera が明示されていればその値をそのまま使い、指定がなければ
+    接続カメラを検索して選択画面を表示する (候補が1つだけなら省略)。
+    """
+    if camera_index is not None:
+        return camera.open_camera(camera_index)
+
+    ui.draw_message(ui.t("camera_scan"))
+    pygame.display.flip()
+    indices = camera.list_cameras()
+    if not indices:
+        raise RuntimeError("利用可能なカメラが見つかりませんでした")
+    if len(indices) == 1:
+        return camera.open_camera(indices[0])
+
+    _, cap = camera.select_camera(screen, ui, clock, indices, initial_index=config.CAMERA_INDEX)
     return cap
 
 
@@ -58,7 +74,11 @@ def main():
     clock = pygame.time.Clock()
     ui = UI(screen)
 
-    cap = open_camera(args.camera)
+    cap = setup_camera(screen, ui, clock, args.camera)
+    if cap is None:  # カメラ選択画面で中断された
+        pygame.quit()
+        return
+
     tracker = PlayerTracker(args.model, args.players)
     canvas = None  # 最初のフレーム取得後に実解像度で生成
 

@@ -2,6 +2,7 @@
 
 # --- カメラ設定 ---
 CAMERA_INDEX = 0
+CAMERA_SCAN_MAX = 6           # 起動時に接続カメラを探す際に試すデバイスインデックスの上限 (0..この値-1)
 CAMERA_WIDTH = 1280
 CAMERA_HEIGHT = 720
 CAMERA_FPS = 30
